@@ -1,0 +1,9 @@
+{
+  "name": "significado-oculto",
+  "version": "1.0.0",
+  "description": "Jogo multiplayer de blefe com palavras raras da língua portuguesa",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "express": "^4.19.2", "socket.io": "^4.7.5" }
+}

@@ -1,0 +1,69 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Significado Oculto</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@900&family=Nunito:wght@700;800&display=swap"><link rel="stylesheet" href="style.css"></head>
+<body><div class="wrap pwrap" id="app"></div><script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io(); let S = null, off = 0, lastKey = '', joined = false;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const AV = '<svg class="av" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.5"/><path d="M3.5 21c.8-5 4.5-7 8.5-7s7.7 2 8.5 7z"/></svg>';
+const app = document.getElementById('app');
+const LOGO = '<div class="logo gold">Significado<br>Oculto</div>';
+let me = JSON.parse(localStorage.getItem('so_me') || 'null') || { pid: Math.random().toString(36).slice(2) + Date.now().toString(36) };
+const save = () => localStorage.setItem('so_me', JSON.stringify(me));
+function join(code, nick, done) {
+  socket.emit('player:join', { code, nick, pid: me.pid }, r => {
+    if (r.ok) { me.code = r.code; me.nick = r.nick; save(); joined = true; return; }
+    if (r.fatal) { delete me.code; save(); }
+    done(r.error);
+  });
+}
+function showForm(err) {
+  joined = false; lastKey = '';
+  app.innerHTML = `${LOGO}<div class="card"><h2>Entre na sala</h2><label for="c">Código da sala</label><input class="big" id="c" maxlength="4" autocomplete="off" value="${esc(me.code || '')}">
+  <label for="n">Seu apelido</label><input id="n" maxlength="14" value="${esc(me.nick || '')}"><p class="err" id="e">${err ? '⚠ ' + esc(err) : ''}</p>
+  <p style="text-align:center;margin:12px 0 0"><button class="btn" id="b">Entrar</button></p></div>`;
+  document.getElementById('b').onclick = () => join(document.getElementById('c').value.trim(), document.getElementById('n').value, e => { document.getElementById('e').textContent = '⚠ ' + e; });
+}
+socket.on('connect', () => { if (me.code && me.nick) join(me.code, me.nick, showForm); else showForm(); });
+socket.on('state', s => { S = s; off = s.now - Date.now(); render(); });
+function render() {
+  if (!joined || !S.me) return;
+  const m = S.me;
+  const key = [S.status, S.round, S.phase, m.submitted, m.voted, S.status === 'LOBBY' ? S.players.length : ''].join('|');
+  if (key === lastKey) return; lastKey = key;
+  const tm = S.dur ? '<div class="ring tm" id="ring"><b id="sec"></b></div>' : '';
+  const head = `<div style="position:relative">${LOGO}${tm}</div>`;
+  const word = `<h1 class="word" style="font-size:clamp(2.6rem,14vw,4rem);text-align:center">${esc(S.word || '')}</h1>`;
+  let c = '';
+  if (S.status === 'LOBBY') {
+    c = `<div class="ck">✓</div><h2 style="text-align:center">Você está dentro!</h2><p style="text-align:center">Aguardando o host iniciar a partida...</p>
+    <h2 style="font-size:1.1rem;margin-top:14px">Jogadores na sala (${S.players.length}/10)</h2>${S.players.map(p => `<div class="row">${AV}<span>${esc(p.nick)}</span></div>`).join('')}`;
+  } else if (S.status === 'FINISHED') {
+    const r = [...S.players].sort((a, b) => b.score - a.score), mine = r.findIndex(p => p.id === m.id);
+    c = `<div class="trophy">🏆</div><h1 class="word" style="text-align:center">${mine + 1}º lugar</h1><p style="text-align:center">${r[mine].score} pontos no total</p>`;
+  } else if (S.phase === 'WORD_SHOW') {
+    c = `${word}<p class="sub" style="text-align:center">Prepare-se para inventar uma definição!</p>`;
+  } else if (S.phase === 'DEFINITION_CREATION') {
+    c = word + (m.submitted ? '<div class="ck">✓</div><p style="text-align:center">Definição enviada. Aguarde os outros jogadores.</p>' :
+      `<textarea id="t" maxlength="140" placeholder="Digite sua definição aqui... (máx. 140 caracteres)"></textarea>
+      <p style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 0"><span id="cnt">0 / 140</span><button class="btn" id="send">➤ Enviar definição</button></p>`);
+  } else if (S.phase === 'VOTING') {
+    c = `${word}<p class="sub" style="text-align:center">${m.voted ? 'Voto registrado!' : 'Vote na melhor definição:'}</p><div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">` +
+      S.options.map(o => o.mine ? `<button class="opt mine" disabled><p>${esc(o.text)}<small>(Sua resposta)</small></p></button>`
+        : `<button class="opt ${m.voted === o.id ? 'picked' : ''}" data-o="${o.id}" ${m.voted ? 'disabled' : ''}><p>${esc(o.text)}</p></button>`).join('') + '</div>';
+  } else if (S.phase === 'REVEAL') {
+    const g = S.reveal.gains[m.id] || 0, tot = S.players.find(p => p.id === m.id).score;
+    c = `<div class="ck ${g ? '' : 'no'}">${g ? '✓' : '✗'}</div><h1 class="word" style="text-align:center;font-size:2.6rem">${g ? '+' + g + ' pontos' : 'Sem pontos'}</h1>
+    <p style="text-align:center">Total: ${tot} pontos</p><div class="opt true" style="margin-top:8px"><p>${esc(S.reveal.definition)}<small>Definição oficial</small></p></div>`;
+  }
+  app.innerHTML = head + '<div class="card">' + c + '</div>';
+  const t = document.getElementById('t');
+  if (t) { t.oninput = () => { document.getElementById('cnt').textContent = t.value.length + ' / 140'; };
+    document.getElementById('send').onclick = () => { if (t.value.trim()) socket.emit('player:definition', t.value); }; }
+  app.querySelectorAll('[data-o]').forEach(b => { b.onclick = () => socket.emit('player:vote', b.dataset.o); });
+}
+setInterval(() => {
+  const el = document.getElementById('sec'); if (!S || !el) return;
+  const left = Math.max(0, (S.endsAt - (Date.now() + off)) / 1000);
+  el.textContent = Math.ceil(left);
+  document.getElementById('ring').style.setProperty('--p', (left / S.dur) * 100);
+}, 250);
+</script></body></html>

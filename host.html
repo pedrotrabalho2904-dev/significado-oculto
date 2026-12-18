@@ -1,0 +1,59 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Significado Oculto · Tela principal</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@900&family=Nunito:wght@700;800&display=swap"><link rel="stylesheet" href="style.css"></head>
+<body><div class="wrap" id="app"></div><script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io(); let S = null, off = 0, lastKey = '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const AV = '<svg class="av" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.5"/><path d="M3.5 21c.8-5 4.5-7 8.5-7s7.7 2 8.5 7z"/></svg>';
+const HOME = '<svg class="home" viewBox="0 0 24 24"><path d="M12 3 2 12h3v9h5v-6h4v6h5v-9h3z"/></svg>';
+socket.on('connect', () => {
+  const saved = sessionStorage.getItem('room');
+  const make = () => socket.emit('host:create', null, r => sessionStorage.setItem('room', r.code));
+  if (saved) socket.emit('host:resume', saved, r => { if (!r.ok) make(); }); else make();
+});
+socket.on('state', s => { S = s; off = s.now - Date.now(); render(); });
+const nick = id => (S.players.find(p => p.id === id) || {nick: '?'}).nick;
+const names = a => a.map(x => esc(nick(x))).join(', ');
+const topBar = () => `<div class="top"><span class="pill">${S.code}</span><span>Rodada ${S.round} de ${S.total}</span><div class="ring" id="ring"><b id="sec"></b></div></div>`;
+const side = gains => `<div class="card"><h2>Placar da rodada</h2><div class="trophy">🏆</div>${[...S.players].sort((a, b) => b.score - a.score)
+  .map(p => `<div class="row ${p.connected ? '' : 'off'}">${AV}<span>${esc(p.nick)}</span>${gains && gains[p.id] ? `<span class="g" style="flex:none">+${gains[p.id]}</span>` : ''}<b>${p.score} pts</b></div>`).join('')}</div>`;
+function render() {
+  const key = [S.status, S.round, S.phase].join('|');
+  if (S.phase === 'REVEAL' && key === lastKey) return;
+  lastKey = key;
+  const conn = S.players.filter(p => p.connected).length; let h = '';
+  const head = (t, extra) => `<h1 class="word">${esc(S.word)}</h1><p class="sub">${t}</p>`;
+  if (S.status === 'LOBBY') {
+    h = `<div class="top"><a href="/">${HOME}</a><h2 class="gold">Significado Oculto</h2><span class="pill">Sala: ${S.code}</span></div>
+    <div class="card cols"><div style="text-align:center"><h2>Código da sala</h2><div class="code">${S.code}</div>
+    <p class="sub">📱 Peça para os jogadores entrarem pelo celular em <u>${esc(location.host)}/player.html</u> com este código!</p></div>
+    <div><h2>Jogadores na sala (${S.players.length}/10)</h2>${S.players.map(p => `<div class="row">${AV}<span>${esc(p.nick)}</span></div>`).join('')}<div class="row wait">${AV}<span>Aguardando...</span></div></div></div>
+    <div style="text-align:center"><button class="btn" id="go" ${conn < S.min ? 'disabled' : ''}>${conn < S.min ? 'Faltam ' + (S.min - conn) + ' jogador(es)' : '▶ Começar partida'}</button></div>`;
+  } else if (S.status === 'FINISHED') {
+    const r = [...S.players].sort((a, b) => b.score - a.score);
+    h = `<div class="final"><div class="trophy" style="font-size:5rem">🏆 🎉</div><h1 class="gold">${esc(r[0].nick)} é o vencedor!</h1><p>Confira o ranking final:</p>
+    <div style="max-width:560px;margin:0 auto">${r.map((p, i) => `<div class="rank ${i ? '' : 'first'}"><b>${i + 1}º</b><span>${esc(p.nick)}</span><b>${p.score} pts</b></div>`).join('')}</div>
+    <p><button class="btn gold" id="again">↻ Jogar de novo</button></p></div>`;
+  } else if (S.phase === 'WORD_SHOW') {
+    h = topBar() + `<div class="card" style="text-align:center;padding:50px 20px"><h1 class="word">${esc(S.word)}</h1><p class="sub">Prepare-se para inventar uma definição!</p></div>`;
+  } else if (S.phase === 'DEFINITION_CREATION') {
+    h = topBar() + `<div class="cols"><div class="card">${head(S.submitted + ' de ' + conn + ' já enviaram')}<p>Escreva no celular uma definição que pareça verdadeira.</p></div>${side()}</div>`;
+  } else if (S.phase === 'VOTING') {
+    h = topBar() + `<div class="card" style="text-align:center">${head(S.voted + ' de ' + conn + ' já votaram')}<div class="grid">${S.options.map(o => `<div class="opt" style="justify-content:center;text-align:center"><p>${esc(o.text)}</p></div>`).join('')}</div></div>`;
+  } else if (S.phase === 'REVEAL') {
+    const R = S.reveal, opts = [...R.options].sort((a, b) => (a.kind === 'true') - (b.kind === 'true'));
+    const pts = o => o.kind === 'true' ? 2 : o.kind === 'player' ? o.voters.length : 0;
+    const by = o => o.kind === 'true' ? 'Definição oficial' + (o.authors.length ? ' · acerto exato: ' + names(o.authors) + ' (+5)' : '') : o.kind === 'system' ? 'Alternativa do jogo' : 'por: ' + names(o.authors);
+    h = topBar() + `<div class="cols"><div class="card"><h2>${esc(S.word)}</h2>${opts.map((o, i) => `<div class="opt reveal ${o.kind === 'true' ? 'true' : ''}" style="--i:${i};margin-top:10px"><div><p>${esc(o.text)}</p><small>${by(o)}</small><small>Votos: ${o.voters.length ? names(o.voters) : 'ninguém'}</small></div><div class="badge">+${pts(o)}<small><br>pts</small></div></div>`).join('')}</div>
+    <div class="reveal" style="--i:${opts.length}">${side(R.gains)}</div></div>`;
+  }
+  document.getElementById('app').innerHTML = h;
+  const go = document.getElementById('go'); if (go) go.onclick = () => socket.emit('host:start');
+  const again = document.getElementById('again'); if (again) again.onclick = () => socket.emit('host:restart');
+}
+setInterval(() => {
+  const el = document.getElementById('sec'); if (!S || !el) return;
+  const left = Math.max(0, (S.endsAt - (Date.now() + off)) / 1000);
+  el.textContent = Math.ceil(left);
+  document.getElementById('ring').style.setProperty('--p', (left / S.dur) * 100);
+}, 250);
+</script></body></html>
