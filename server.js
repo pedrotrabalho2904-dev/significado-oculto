@@ -2,12 +2,19 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
-const WORDS = require('./words.json');
+const fs = require('fs');
+const WORDS = require(fs.existsSync(path.join(__dirname, 'words.json')) ? './words.json' : './palavras.json');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
-app.use(express.static(path.join(__dirname, 'public')));
+const PUB = path.join(__dirname, 'public');
+if (fs.existsSync(PUB)) {
+  app.use(express.static(PUB));
+} else { // arquivos soltos na raiz: serve só as telas, nunca o servidor nem as palavras
+  app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+  ['host.html', 'player.html', 'style.css'].forEach(f => app.get('/' + f, (req, res) => res.sendFile(path.join(__dirname, f))));
+}
 
 const MIN_PLAYERS = Number(process.env.MIN_PLAYERS) || 3;
 const MAX_PLAYERS = 10;
